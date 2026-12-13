@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Belt tracker</title>
+<meta name="claude:search" content="A belt-rank tracker for a home-gym lifting program. Upload a Liftosaur CSV export and it shows your current belt and stripe, consistency and progress points toward the next level, a ladder of 27 levels, and strength badges. Similar to Nike Run Club levels or martial arts belts.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e9ecf0;--surface:#fff;--ink:#16202e;--mute:#5b6778;--line:#cdd3dc;--accent:#16202e;--accent-ink:#fff;--track:#dde2e9;
+ box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141b;--surface:#18202b;--ink:#e8edf4;--mute:#97a3b5;--line:#2b3644;--track:#263140;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f141b;--surface:#18202b;--ink:#e8edf4;--mute:#97a3b5;--line:#2b3644;--track:#263140;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*::before,*::after{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.5 Barlow,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:640px;margin:0 auto;padding:20px 16px 48px}
+h1,h2{font-family:"Barlow Condensed","Arial Narrow",Impact,sans-serif;font-weight:700;letter-spacing:.01em;line-height:1.05;margin:0}
+h1{font-size:2.1rem}
+h2{font-size:1.4rem;margin-bottom:10px}
+section{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:14px}
+.hero{border-width:2px;border-color:var(--accent)}
+.lvl{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:700;font-size:2.6rem;line-height:1;margin:6px 0 2px}
+.mute{color:var(--mute);font-size:.92rem}
+.meter{margin-top:14px}
+.meter .row{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.bar{height:12px;background:var(--track);border-radius:6px;overflow:hidden;margin-top:5px}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:6px;min-width:2px}
+.gate{font-weight:600;color:var(--ink)}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:14px}
+label{display:flex;flex-direction:column;font-size:.85rem;color:var(--mute);gap:3px}
+input[type=date],input[type=number]{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);width:150px}
+input[type=number]{width:90px}
+.btn{font:600 1rem Barlow,sans-serif;padding:10px 16px;border-radius:8px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer}
+.btn:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #2f7de1;outline-offset:2px}
+.dots{display:flex;gap:8px;margin:6px 0}
+.dots b{width:26px;height:26px;border-radius:50%;border:2px solid var(--line);display:inline-block}
+.dots b.on{background:var(--accent);border-color:var(--accent)}
+.ladder{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.bl{border:1px solid var(--line);border-radius:8px;padding:8px;font-size:.85rem}
+.bl .sw{height:10px;border-radius:3px;margin-bottom:6px;border:1px solid rgba(0,0,0,.35)}
+.bl .pips{display:flex;gap:4px;margin-top:4px}
+.bl .pips b{flex:1;height:6px;border-radius:3px;background:var(--track)}
+.bl .pips b.on{background:var(--ink)}
+.bl.cur{border:2px solid var(--ink)}
+table{width:100%;border-collapse:collapse;font-size:.95rem}
+th,td{text-align:left;padding:7px 4px;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--mute);font-size:.82rem}
+.chip{display:inline-block;font-size:.78rem;font-weight:600;padding:1px 7px;border-radius:10px;border:1px solid var(--line);color:var(--mute);margin-right:3px}
+.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+details{margin-top:14px;color:var(--mute);font-size:.92rem}
+summary{cursor:pointer;font-weight:600;color:var(--ink)}
+.empty{padding:6px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Belt tracker</h1>
+<p class="mute" style="margin:6px 0 0">Show up and get stronger. Both fill the belt.</p>
+<div class="tools">
+ <button class="btn" id="pick" type="button">Load Liftosaur CSV</button>
+ <input id="file" type="file" accept=".csv,text/csv" hidden>
+ <label>Count sessions from<input id="start" type="date"></label>
+ <label>Life-pass weeks<input id="pass" type="number" min="0" max="12" value="0"></label>
+</div>
+<div id="out"></div>
+<details><summary>How points are counted</summary>
+<p><b>Consistency points:</b> 1 per session with at least 6 completed working sets (so a short 15 minute version counts). +1 bonus for each week with 3 sessions. Each life-pass week adds the weekly bonus.</p>
+<p><b>Progress points:</b> 1 for a rep PR at a weight, 1 for a step up to a heavier weight on an accessory, 2 for a step up on a main lift. The first time you do an exercise sets your baseline and earns nothing.</p>
+<p><b>Leveling:</b> you need both meters to reach the next stripe. Nothing ever drops. Strength badges compare each main lift to your own first session, never to an elite standard.</p>
+</details>
+</main>
+<script>
+/*CORE*/
+var BELTS=[["White","#f4f4f2"],["Yellow","#f2c500"],["Orange","#f08a1c"],["Green","#2e9e4f"],["Blue","#2467d1"],["Purple","#7b3fb8"],["Brown","#7a4a25"],["Red","#c9302c"],["Black","#15171a"]];
+var STARTS=[[6,3],[30,14],[56,26],[85,38],[115,50],[146,63],[177,77],[210,90],[243,104]];
+var MAIN=["Bench Press, Cable","Incline Bench Press, Cable","Leg Press, Cable","Leg Press","Seated Row","Lat Pulldown","Seated Hip Hinge, Cable"];
+var LIFTS=["Bench Press, Cable","Incline Bench Press, Cable","Leg Press, Cable","Seated Row","Lat Pulldown","Seated Hip Hinge, Cable"];
+var TIERS=[10,25,50,75];
+function levelReq(n){
+ var b=Math.floor((n-1)/3),s=(n-1)%3,lo,hi;
+ if(b>=8){var step=[(STARTS[8][0]-STARTS[7][0])/3,(STARTS[8][1]-STARTS[7][1])/3];var k=n-25;return[Math.round(STARTS[8][0]+k*step[0]),Math.round(STARTS[8][1]+k*step[1])]}
+ lo=STARTS[b];hi=STARTS[b+1];
+ return[Math.round(lo[0]+s*(hi[0]-lo[0])/3),Math.round(lo[1]+s*(hi[1]-lo[1])/3)];
+}
+function levelName(n){
+ if(n<=0)return"No belt yet";
+ if(n<=27){var b=Math.floor((n-1)/3);return BELTS[b][0]+" belt, stripe "+((n-1)%3+1)}
+ var d=n-27;return"Black belt, degree "+d;
+}
+function parseCSV(t){var rows=[],r=[],f="",q=false;
+ for(var i=0;i<t.length;i++){var c=t[i];
+  if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+  else if(c==='"')q=true;
+  else if(c===","){r.push(f);f=""}
+  else if(c==="\n"||c==="\r"){if(c==="\r"&&t[i+1]==="\n")i++;r.push(f);f="";if(r.length>1||r[0]!=="")rows.push(r);r=[]}
+  else f+=c}
+ if(f!==""||r.length){r.push(f);rows.push(r)}
+ return rows}
+function monday(d){var day=(d.getDay()+6)%7;return new Date(d.getFullYear(),d.getMonth(),d.getDate()-day).getTime()}
+function compute(text,startStr,passes,now){
+ var rows=parseCSV(text);if(rows.length<2)return null;
+ var h=rows[0],ix=function(n){return h.indexOf(n)};
+ var iD=ix("Workout DateTime"),iE=ix("Exercise"),iW=ix("Is Warmup Set?"),iR=ix("Completed Reps"),iL=ix("Completed Weight Value");
+ if(iD<0||iE<0||iR<0||iL<0)return{error:"This file doesn’t look like a Liftosaur history export."};
+ var start=startStr?new Date(startStr+"T00:00:00").getTime():0;
+ var map={};
+ for(var k=1;k<rows.length;k++){var r=rows[k];
+  var warm=iW>=0&&(r[iW]==="1"||String(r[iW]).toLowerCase()==="true");
+  var reps=parseFloat(r[iR]),w=parseFloat(r[iL]);
+  if(warm||!(reps>0)||!(w>=0))continue;
+  var t=new Date(r[iD]).getTime();if(isNaN(t)||t<start)continue;
+  var key=r[iD];(map[key]=map[key]||{t:t,sets:[]}).sets.push({e:r[iE],reps:reps,w:w});
+ }
+ var all=Object.keys(map).map(function(x){return map[x]}).sort(function(a,b){return a.t-b.t});
+ var sess=all.filter(function(s){return s.sets.length>=6});
+ var weeks={};sess.forEach(function(s){var m=monday(new Date(s.t));weeks[m]=(weeks[m]||0)+1});
+ var bonus=0;Object.keys(weeks).forEach(function(m){if(weeks[m]>=3)bonus++});
+ var cp=sess.length+bonus+(passes||0);
+ var st={},pp=0,lifts={};
+ sess.forEach(function(s){
+  var by={};s.sets.forEach(function(x){(by[x.e]=by[x.e]||[]).push(x)});
+  Object.keys(by).forEach(function(e){
+   var sets=by[e],mx=0,best={};
+   sets.forEach(function(x){if(x.w>mx)mx=x.w;if(!(x.w in best)||x.reps>best[x.w])best[x.w]=x.reps;
+    if(LIFTS.indexOf(e)>=0){var e1=x.w*(1+x.reps/30),L=lifts[e]=lifts[e]||{base:null,cur:0};if(L.base===null)L.base=e1;if(e1>L.cur)L.cur=e1}});
+   var p=st[e];
+   if(p){
+    if(mx>p.mx)pp+=MAIN.indexOf(e)>=0?2:1;
+    var pr=false;Object.keys(best).forEach(function(w){if(w in p.best&&best[w]>p.best[w])pr=true});
+    if(pr)pp+=1;
+    if(mx>p.mx)p.mx=mx;
+    Object.keys(best).forEach(function(w){if(!(w in p.best)||best[w]>p.best[w])p.best[w]=best[w]});
+   }else st[e]={mx:mx,best:best};
+  });
+ });
+ var lvl=0;while(true){var q=levelReq(lvl+1);if(cp>=q[0]&&pp>=q[1])lvl++;else break}
+ var cur=lvl>0?levelReq(lvl):[0,0],nxt=levelReq(lvl+1);
+ var thisWk=weeks[monday(now)]||0,streak=0,m=monday(now);
+ if(thisWk<2)m=new Date(m).setDate(new Date(m).getDate()-7);
+ while((weeks[m]||0)>=2){streak++;m=new Date(m).setDate(new Date(m).getDate()-7)}
+ return{cp:cp,pp:pp,sessions:sess.length,lvl:lvl,cur:cur,nxt:nxt,thisWk:thisWk,streak:streak,lifts:lifts,bonus:bonus};
+}
+/*END*/
+var $=function(i){return document.getElementById(i)};
+function store(k,v){try{if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v)}catch(e){}}
+function load(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function esc(s){return String(s).replace(/[&<>]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;"}[c]})}
+function beltSVG(n){
+ var b=n<=0?0:Math.min(8,Math.floor((n-1)/3)),col=BELTS[b][1],patch=b===8?"#b3202a":"#15171a",bars=n<=0?0:(n>27?3:(n-1)%3+1),barCol=b===8?"#f2c500":"#fff";
+ var s='<svg viewBox="0 0 320 74" role="img" aria-label="'+esc(levelName(n))+'" style="width:100%;max-width:420px;display:block">';
+ s+='<rect x="3" y="22" width="314" height="30" rx="3" fill="'+col+'" stroke="rgba(0,0,0,.45)" stroke-width="2"/>';
+ s+='<rect x="236" y="18" width="70" height="38" rx="2" fill="'+patch+'"/>';
+ for(var i=0;i<bars;i++)s+='<rect x="'+(246+i*18)+'" y="22" width="9" height="30" fill="'+barCol+'"/>';
+ s+='<rect x="136" y="16" width="26" height="42" rx="4" fill="'+col+'" stroke="rgba(0,0,0,.45)" stroke-width="2"/></svg>';
+ return s}
+function render(res){
+ var o=$("out");
+ if(!res){o.innerHTML='<section class="empty"><h2>Start here</h2><p class="mute">Export your workout history from Liftosaur as a CSV, then tap Load Liftosaur CSV. Your belt and points appear here. Nothing leaves your device.</p></section>';document.documentElement.style.setProperty("--accent","#16202e");return}
+ if(res.error){o.innerHTML='<section><h2>Couldn’t read that file</h2><p class="mute">'+esc(res.error)+'</p></section>';return}
+ var b=res.lvl<=0?0:Math.min(8,Math.floor((res.lvl-1)/3)),col=BELTS[b][1];
+ document.documentElement.style.setProperty("--accent",col==="#f4f4f2"?"#8a93a0":col);
+ var cpF=Math.max(0,Math.min(1,(res.cp-res.cur[0])/Math.max(1,res.nxt[0]-res.cur[0]))),ppF=Math.max(0,Math.min(1,(res.pp-res.cur[1])/Math.max(1,res.nxt[1]-res.cur[1])));
+ var needCP=Math.max(0,res.nxt[0]-res.cp),needPP=Math.max(0,res.nxt[1]-res.pp);
+ var gate=needCP===0&&needPP===0?"Both meters are full. Log a session to level up.":needCP>0&&needPP>0?"You need "+needCP+" more consistency and "+needPP+" more progress.":needCP>0?"Progress is full. Consistency is the gate: "+needCP+" more.":"Consistency is full. Progress is the gate: "+needPP+" more.";
+ var h='<section class="hero">'+beltSVG(res.lvl)+'<div class="lvl">'+esc(levelName(res.lvl))+'</div><div class="mute">Level '+res.lvl+(res.lvl<27?' of 27, then degrees without end':'')+' · next: '+esc(levelName(res.lvl+1))+'</div>';
+ h+='<div class="meter"><div class="row"><span>Consistency</span><span>'+res.cp+' / '+res.nxt[0]+'</span></div><div class="bar"><i style="width:'+(cpF*100)+'%"></i></div></div>';
+ h+='<div class="meter"><div class="row"><span>Progress</span><span>'+res.pp+' / '+res.nxt[1]+'</span></div><div class="bar"><i style="width:'+(ppF*100)+'%"></i></div></div>';
+ h+='<p class="gate" style="margin:12px 0 0">'+gate+'</p></section>';
+ var dots="";for(var i=0;i<3;i++)dots+='<b class="'+(i<res.thisWk?"on":"")+'"></b>';
+ h+='<section><h2>This week</h2><div class="dots" aria-label="'+res.thisWk+' of 3 sessions">'+dots+'</div><div class="mute">'+res.thisWk+' of 3 sessions. Streak: '+res.streak+' week'+(res.streak===1?"":"s")+' in a row with 2 or more. Total sessions: '+res.sessions+'.</div></section>';
+ h+='<section><h2>Strength badges</h2><table><tr><th>Lift</th><th>Start</th><th>Now</th><th>Gain</th></tr>';
+ LIFTS.forEach(function(n){var L=res.lifts[n];
+  if(!L){h+='<tr><td>'+esc(n.replace(", Cable",""))+'</td><td colspan="3" class="mute">Not logged yet</td></tr>';return}
+  var g=Math.max(0,(L.cur/L.base-1)*100),chips=TIERS.map(function(t){return'<span class="chip'+(g>=t?" on":"")+'">+'+t+'%</span>'}).join("");
+  h+='<tr><td>'+esc(n.replace(", Cable",""))+'<div>'+chips+'</div></td><td>'+Math.round(L.base)+'</td><td>'+Math.round(L.cur)+'</td><td>+'+g.toFixed(0)+'%</td></tr>'});
+ h+='</table><p class="mute" style="margin:8px 0 0">Estimated 1RM in lb, measured against your own first session.</p></section>';
+ h+='<section><h2>The ladder</h2><div class="ladder">';
+ BELTS.forEach(function(bt,bi){var on=0;for(var s=1;s<=3;s++)if(res.lvl>=bi*3+s)on++;
+  h+='<div class="bl'+(bi===b&&res.lvl>0?" cur":"")+'"><div class="sw" style="background:'+bt[1]+'"></div>'+bt[0]+'<div class="pips"><b class="'+(on>0?"on":"")+'"></b><b class="'+(on>1?"on":"")+'"></b><b class="'+(on>2?"on":"")+'"></b></div></div>'});
+ h+='</div></section>';
+ o.innerHTML=h}
+function run(){
+ var t=load("belt_csv");if(!t){render(null);return}
+ var res;try{res=compute(t,$("start").value,parseInt($("pass").value,10)||0,new Date())}catch(e){res={error:"Something went wrong reading the file."}}
+ render(res)}
+$("pick").addEventListener("click",function(){$("file").click()});
+$("file").addEventListener("change",function(e){var f=e.target.files[0];if(!f)return;var fr=new FileReader();fr.onload=function(){store("belt_csv",fr.result);run()};fr.readAsText(f)});
+$("start").addEventListener("change",function(){store("belt_start",$("start").value);run()});
+$("pass").addEventListener("change",function(){store("belt_pass",$("pass").value);run()});
+var d=new Date(),def=load("belt_start");
+$("start").value=def||d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+$("pass").value=load("belt_pass")||"0";
+run();
+</script>
+</body>
+</html>
