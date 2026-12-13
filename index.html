@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Level tracker</title>
+<title>Belt tracker</title>
 <meta name="claude:search" content="A belt-rank tracker for a home-gym lifting program. Upload a Liftosaur CSV export and it shows your current belt and stripe, consistency and progress points toward the next level, a ladder of 27 levels, and strength badges. Similar to Nike Run Club levels or martial arts belts.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
@@ -59,12 +59,20 @@ summary{cursor:pointer;font-weight:600;color:var(--ink)}
 <h1>Belt tracker</h1>
 <p class="mute" style="margin:6px 0 0">Show up and get stronger. Both fill the belt.</p>
 <div class="tools">
- <button class="btn" id="pick" type="button">Load Liftosaur CSV</button>
- <input id="file" type="file" accept=".csv,text/csv" hidden>
+ <label>Liftosaur API key<input id="key" type="password" placeholder="lftsk_..." autocomplete="off" spellcheck="false" style="width:210px;font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)"></label>
+ <button class="btn" id="sync" type="button">Sync</button>
  <label>Count sessions from<input id="start" type="date"></label>
  <label>Life-pass weeks<input id="pass" type="number" min="0" max="12" value="0"></label>
 </div>
+<label style="flex-direction:row;align-items:center;gap:8px;margin-top:10px"><input id="remember" type="checkbox"> Remember the key on this device</label>
+<p class="mute" id="status" role="status" style="margin:8px 0 0"></p>
 <div id="out"></div>
+<details><summary>Can’t sync? Use a CSV export instead</summary>
+<p><button class="btn" id="pick" type="button">Load Liftosaur CSV</button><input id="file" type="file" accept=".csv,text/csv" hidden></p>
+</details>
+<details><summary>Key safety</summary>
+<p>Your key can read and change everything in your Liftosaur account, including deleting workouts. It goes only to liftosaur.com, from your browser. Never put it in the repository or in this file. If you tick Remember, it is stored in this browser, and on github.io every page under the same username can read it, so only remember it on a custom domain or a device you control. You can delete the key in Liftosaur any time.</p>
+</details>
 <details><summary>How points are counted</summary>
 <p><b>Consistency points:</b> 1 per session with at least 6 completed working sets (so a short 15 minute version counts). +1 bonus for each week with 3 sessions. Each life-pass week adds the weekly bonus.</p>
 <p><b>Progress points:</b> 1 for a rep PR at a weight, 1 for a step up to a heavier weight on an accessory, 2 for a step up on a main lift. The first time you do an exercise sets your baseline and earns nothing.</p>
@@ -87,7 +95,7 @@ function levelReq(n){
 function levelName(n){
  if(n<=0)return"No belt yet";
  if(n<=27){var b=Math.floor((n-1)/3);return BELTS[b][0]+" belt, stripe "+((n-1)%3+1)}
- var d=n-27;return"Black belt, degree "+d;
+ return"Black belt, degree "+(n-27);
 }
 function parseCSV(t){var rows=[],r=[],f="",q=false;
  for(var i=0;i<t.length;i++){var c=t[i];
@@ -99,21 +107,45 @@ function parseCSV(t){var rows=[],r=[],f="",q=false;
  if(f!==""||r.length){r.push(f);rows.push(r)}
  return rows}
 function monday(d){var day=(d.getDay()+6)%7;return new Date(d.getFullYear(),d.getMonth(),d.getDate()-day).getTime()}
-function compute(text,startStr,passes,now){
- var rows=parseCSV(text);if(rows.length<2)return null;
+function startMs(s){return s?new Date(s+"T00:00:00").getTime():0}
+function sessionsFromCSV(text,startStr){
+ var rows=parseCSV(text);if(rows.length<2)return[];
  var h=rows[0],ix=function(n){return h.indexOf(n)};
  var iD=ix("Workout DateTime"),iE=ix("Exercise"),iW=ix("Is Warmup Set?"),iR=ix("Completed Reps"),iL=ix("Completed Weight Value");
- if(iD<0||iE<0||iR<0||iL<0)return{error:"This file doesn’t look like a Liftosaur history export."};
- var start=startStr?new Date(startStr+"T00:00:00").getTime():0;
- var map={};
+ if(iD<0||iE<0||iR<0||iL<0)throw{code:"csv"};
+ var start=startMs(startStr),map={};
  for(var k=1;k<rows.length;k++){var r=rows[k];
   var warm=iW>=0&&(r[iW]==="1"||String(r[iW]).toLowerCase()==="true");
   var reps=parseFloat(r[iR]),w=parseFloat(r[iL]);
   if(warm||!(reps>0)||!(w>=0))continue;
   var t=new Date(r[iD]).getTime();if(isNaN(t)||t<start)continue;
-  var key=r[iD];(map[key]=map[key]||{t:t,sets:[]}).sets.push({e:r[iE],reps:reps,w:w});
+  (map[r[iD]]=map[r[iD]]||{t:t,sets:[]}).sets.push({e:r[iE],reps:reps,w:w});
  }
- var all=Object.keys(map).map(function(x){return map[x]}).sort(function(a,b){return a.t-b.t});
+ return Object.keys(map).map(function(x){return map[x]});
+}
+function parseRecord(rec){
+ var txt=String(rec.text||""),i=txt.indexOf(" / ");if(i<0)return null;
+ var ds=txt.slice(0,i).replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) ?([+-]\d\d:\d\d|Z)$/,"$1T$2$3");
+ var t=new Date(ds).getTime();if(isNaN(t))return null;
+ var b=txt.indexOf("exercises: {");if(b<0)return null;
+ var body=txt.slice(b+12).replace(/\}\s*$/,""),sets=[];
+ body.split("\n").forEach(function(line){
+  var p=line.trim().split(" / ");if(p.length<2)return;
+  if(/^(warmup|target):/.test(p[1]))return;
+  p[1].split(/,\s*/).forEach(function(s){
+   var m=s.match(/^(\d+)x(\d+)(?:\|(\d+))?(?:\s+([\d.]+)(?:lb|kg)?)?/);if(!m)return;
+   var n=+m[1],reps=m[3]?Math.min(+m[2],+m[3]):+m[2],w=m[4]?parseFloat(m[4]):0;
+   for(var k=0;k<n;k++)sets.push({e:p[0],reps:reps,w:w});
+  });
+ });
+ return{t:t,sets:sets};
+}
+function sessionsFromRecords(recs,startStr){
+ var start=startMs(startStr);
+ return recs.map(parseRecord).filter(function(s){return s&&s.t>=start});
+}
+function compute(all,passes,now){
+ all=all.slice().sort(function(a,b){return a.t-b.t});
  var sess=all.filter(function(s){return s.sets.length>=6});
  var weeks={};sess.forEach(function(s){var m=monday(new Date(s.t));weeks[m]=(weeks[m]||0)+1});
  var bonus=0;Object.keys(weeks).forEach(function(m){if(weeks[m]>=3)bonus++});
@@ -144,9 +176,47 @@ function compute(text,startStr,passes,now){
 }
 /*END*/
 var $=function(i){return document.getElementById(i)};
-function store(k,v){try{if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v)}catch(e){}}
-function load(k){try{return localStorage.getItem(k)}catch(e){return null}}
 function esc(s){return String(s).replace(/[&<>]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;"}[c]})}
+function lsGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function lsSet(k,v){try{if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v)}catch(e){}}
+async function fetchAll(key,startStr){
+ var out=[],cursor=null;
+ for(var g=0;g<40;g++){
+  var url="https://www.liftosaur.com/api/v1/history?limit=200"+(startStr?"&startDate="+startStr:"")+(cursor!==null?"&cursor="+encodeURIComponent(cursor):"");
+  var r;try{r=await fetch(url,{headers:{Authorization:"Bearer "+key}})}catch(e){throw{code:"network"}}
+  if(r.status===401)throw{code:"auth"};
+  if(r.status===403)throw{code:"sub"};
+  if(!r.ok)throw{code:"http",status:r.status};
+  var j=await r.json(),d=(j&&j.data)||{};
+  out=out.concat(d.records||[]);
+  if(d.hasMore&&d.nextCursor!==undefined&&d.nextCursor!==null)cursor=d.nextCursor;else break;
+ }
+ return out;
+}
+var MSG={auth:"Liftosaur didn’t accept that key. Check that you copied all of it, starting with lftsk_.",
+ sub:"Liftosaur says this key has no active premium subscription.",
+ network:"The browser couldn’t reach Liftosaur. That is usually either no connection or Liftosaur not allowing requests from web pages. Use the CSV option below instead.",
+ csv:"That file doesn’t look like a Liftosaur history export.",
+ http:"Liftosaur returned an error. Try again in a minute."};
+function status(t){$("status").textContent=t||""}
+var sessionsCache=null;
+function show(){
+ if(!sessionsCache){render(null);return}
+ render(compute(sessionsCache,parseInt($("pass").value,10)||0,new Date()));
+}
+async function sync(){
+ var key=$("key").value.trim();
+ if(!key){status("Paste your Liftosaur API key first.");return}
+ status("Syncing…");$("sync").disabled=true;
+ try{
+  var recs=await fetchAll(key,$("start").value);
+  sessionsCache=sessionsFromRecords(recs,$("start").value);
+  if($("remember").checked)lsSet("belt_key",key);else lsSet("belt_key",null);
+  status("Synced "+sessionsCache.length+" workouts at "+new Date().toLocaleTimeString()+".");
+  show();
+ }catch(e){status(MSG[e.code]||"Something went wrong while syncing.")}
+ $("sync").disabled=false;
+}
 function beltSVG(n){
  var b=n<=0?0:Math.min(8,Math.floor((n-1)/3)),col=BELTS[b][1],patch=b===8?"#b3202a":"#15171a",bars=n<=0?0:(n>27?3:(n-1)%3+1),barCol=b===8?"#f2c500":"#fff";
  var s='<svg viewBox="0 0 320 74" role="img" aria-label="'+esc(levelName(n))+'" style="width:100%;max-width:420px;display:block">';
@@ -157,8 +227,7 @@ function beltSVG(n){
  return s}
 function render(res){
  var o=$("out");
- if(!res){o.innerHTML='<section class="empty"><h2>Start here</h2><p class="mute">Export your workout history from Liftosaur as a CSV, then tap Load Liftosaur CSV. Your belt and points appear here. Nothing leaves your device.</p></section>';document.documentElement.style.setProperty("--accent","#16202e");return}
- if(res.error){o.innerHTML='<section><h2>Couldn’t read that file</h2><p class="mute">'+esc(res.error)+'</p></section>';return}
+ if(!res){o.innerHTML='<section class="empty"><h2>Start here</h2><p class="mute">Paste your Liftosaur API key and tap Sync. Your belt and points appear here. The key goes only to liftosaur.com.</p></section>';document.documentElement.style.setProperty("--accent","#16202e");return}
  var b=res.lvl<=0?0:Math.min(8,Math.floor((res.lvl-1)/3)),col=BELTS[b][1];
  document.documentElement.style.setProperty("--accent",col==="#f4f4f2"?"#8a93a0":col);
  var cpF=Math.max(0,Math.min(1,(res.cp-res.cur[0])/Math.max(1,res.nxt[0]-res.cur[0]))),ppF=Math.max(0,Math.min(1,(res.pp-res.cur[1])/Math.max(1,res.nxt[1]-res.cur[1])));
@@ -181,18 +250,17 @@ function render(res){
   h+='<div class="bl'+(bi===b&&res.lvl>0?" cur":"")+'"><div class="sw" style="background:'+bt[1]+'"></div>'+bt[0]+'<div class="pips"><b class="'+(on>0?"on":"")+'"></b><b class="'+(on>1?"on":"")+'"></b><b class="'+(on>2?"on":"")+'"></b></div></div>'});
  h+='</div></section>';
  o.innerHTML=h}
-function run(){
- var t=load("belt_csv");if(!t){render(null);return}
- var res;try{res=compute(t,$("start").value,parseInt($("pass").value,10)||0,new Date())}catch(e){res={error:"Something went wrong reading the file."}}
- render(res)}
+$("sync").addEventListener("click",sync);
 $("pick").addEventListener("click",function(){$("file").click()});
-$("file").addEventListener("change",function(e){var f=e.target.files[0];if(!f)return;var fr=new FileReader();fr.onload=function(){store("belt_csv",fr.result);run()};fr.readAsText(f)});
-$("start").addEventListener("change",function(){store("belt_start",$("start").value);run()});
-$("pass").addEventListener("change",function(){store("belt_pass",$("pass").value);run()});
-var d=new Date(),def=load("belt_start");
-$("start").value=def||d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
-$("pass").value=load("belt_pass")||"0";
-run();
+$("file").addEventListener("change",function(e){var f=e.target.files[0];if(!f)return;var fr=new FileReader();
+ fr.onload=function(){try{sessionsCache=sessionsFromCSV(fr.result,$("start").value);status("Loaded "+sessionsCache.length+" workouts from the file.");show()}catch(x){status(MSG[x.code]||"Couldn’t read that file.")}};
+ fr.readAsText(f)});
+$("start").addEventListener("change",function(){lsSet("belt_start",$("start").value);if($("key").value.trim())sync();else show()});
+$("pass").addEventListener("change",function(){lsSet("belt_pass",$("pass").value);show()});
+var d=new Date();
+$("start").value=lsGet("belt_start")||d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+$("pass").value=lsGet("belt_pass")||"0";
+var saved=lsGet("belt_key");if(saved){$("key").value=saved;$("remember").checked=true;sync()}else render(null);
 </script>
 </body>
 </html>
